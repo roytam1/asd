@@ -3,7 +3,7 @@
 #include "asd.h"
 
 //The famous CRC32 table
-static unsigned long crc32tab[] = {
+unsigned long crc32tab[] = {
  0x00000000, 0x77073096, 0xee0e612c, 0x990951ba, 0x076dc419, 0x706af48f,
  0xe963a535, 0x9e6495a3, 0x0edb8832, 0x79dcb8a4, 0xe0d5e91e, 0x97d2d988,
  0x09b64c2b, 0x7eb17cbd, 0xe7b82d07, 0x90bf1d91, 0x1db71064, 0x6ab020f2,
@@ -54,6 +54,56 @@ static unsigned long crc32tab[] = {
 unsigned long crc32(unsigned int ch, unsigned long crc32val)
 {
   return(crc32tab[(crc32val ^ ch) & 0xff] ^ (crc32val >> 8));
+}
+
+
+//slicing-by-4 tables generated from the main table on first use
+static unsigned long crc32_tab4[4][256];
+static int crc32_tab4_ready = 0;
+
+static void crc32_init_tab4(void)
+{
+  int i,t;
+  unsigned long v;
+
+  for (i=0; i<256; i++) crc32_tab4[0][i]=crc32tab[i];
+  for (t=1; t<4; t++)
+    for (i=0; i<256; i++)
+      {
+	v=crc32_tab4[t-1][i];
+	crc32_tab4[t][i]=(v>>8)^crc32tab[v&0xff];
+      }
+  crc32_tab4_ready=1;
+}
+
+//update crc over a whole buffer
+unsigned long crc32_update(unsigned long crc32val, const unsigned char *s, unsigned int len)
+{
+  unsigned int i;
+  unsigned long x;
+
+  if (!crc32_tab4_ready) crc32_init_tab4();
+
+  i=0;
+  while ((i+4)<=len)
+    {
+      x=crc32val
+	^ ((unsigned long)s[i])
+	^ ((unsigned long)s[i+1]<<8)
+	^ ((unsigned long)s[i+2]<<16)
+	^ ((unsigned long)s[i+3]<<24);
+      crc32val=crc32_tab4[3][x&0xff]
+	^ crc32_tab4[2][(x>>8)&0xff]
+	^ crc32_tab4[1][(x>>16)&0xff]
+	^ crc32_tab4[0][(x>>24)&0xff];
+      i+=4;
+    }
+  while (i<len)
+    {
+      crc32val = crc32tab[(crc32val ^ s[i]) & 0xff] ^ (crc32val >> 8);
+      i++;
+    }
+  return crc32val;
 }
 
 

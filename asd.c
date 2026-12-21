@@ -204,6 +204,7 @@ int check_file(char *filename)
  	  exit(EXIT_FAILURE);
 	}
     }
+  setvbuf(infile,NULL,_IOFBF,65536);
   free(asd_filename);
 
   //note: the chars must be read one by one, the order of the
@@ -387,8 +388,19 @@ int next_file(long n_file)
 int extract(char *filename)
 {
   unsigned int c,d,i,j,k,l,hit,pos,tmp;
+  unsigned int outlen,src,bpos_l;
+  unsigned long curcrc,remain,run,chunk,fcount;
+  unsigned char outbuf[32768];
+  AsdReader reader;
   //-1 first..to be 0 then..
   long f_num=-1; //first -1 to be 0 at first file
+
+#define EXTRACT_FLUSH_OUT() \
+  do { if (outlen) { \
+      curcrc=crc32_update(curcrc,outbuf,outlen); \
+      if (testa!=1) fwrite(outbuf,1,outlen,outfile); \
+      outlen=0; \
+  } } while(0)
 
   filesize_count=0;
   bpos=0;
@@ -414,60 +426,95 @@ int extract(char *filename)
   //get asd extra
   asd_extra=_getc(infile);
 
+  asd_reader_init(&reader,infile);
+  outlen=0;
+  curcrc=crc32_val;
+  bpos_l=0;
+  fcount=0;
+
   //can also be done with memset(buffer,' ',buffer_size);
-  for (i=0; i<buffer_size; i++)
-    buffer[i]='0';
+  memset(buffer,'0',buffer_size);
   
   while (1)
     {
       //no more files in the archive
       if (f_num==-1) break;
-      if ((d=_getc(infile)) == EOF) break;
+      if ((d=asd_reader_getc(&reader)) == EOF) break;
       for (k=128; k>=1; k-=(k/2))
 	{
 	  if (d>=k)
 	    {
 	      d-=k;
 	      //code
-	      if ((i=_getc(infile)) == EOF) break;
-	      if ((j=_getc(infile)) == EOF) break;
+	      if ((i=asd_reader_getc(&reader)) == EOF) break;
+	      if ((j=asd_reader_getc(&reader)) == EOF) break;
 	      hit=(i>>4)+minhit;
 	      if (hit==(15+minhit)) hit=hit+asd_extra;
 	      pos=((i & 0x0f)*256) + j;
-	      for (l=0; l<hit;  l++)
+	      l=hit;
+	      while (l>0)
 		{
 		  //next file ?
-		  while (f_archive[f_num].filesize==filesize_count)
-		    if ((f_num=next_file(f_num))==-1)
-		      break;
+		  while (f_archive[f_num].filesize==fcount)
+		    {
+		      EXTRACT_FLUSH_OUT();
+		      crc32_val=curcrc;
+		      if ((f_num=next_file(f_num))==-1)
+			break;
+		      curcrc=crc32_val;
+		      fcount=0;
+		    }
 
 		  //no more files in the archive
 		  if (f_num==-1) break;
 
-		  c=buffer[(bpos+buffer_size-pos-1) % buffer_size];
-		  if (testa!=1) putc(c,outfile);
-		  crc32_val=crc32(c,crc32_val);
-		  buffer[bpos++]=c;bpos = bpos % buffer_size;
-		  filesize_count++;
+		  remain=f_archive[f_num].filesize-fcount;
+		  run=((unsigned long)l<remain) ? (unsigned long)l : remain;
+		  chunk=run;
+		  if (chunk>(unsigned long)sizeof(outbuf))
+		    chunk=(unsigned long)sizeof(outbuf);
+		  if (((unsigned long)outlen+chunk)>(unsigned long)sizeof(outbuf))
+		    EXTRACT_FLUSH_OUT();
+		  run=chunk;
+		  src=(bpos_l+buffer_size-pos-1) & (buffer_size-1);
+		  while (run>0)
+		    {
+		      c=buffer[src];
+		      src=(src+1)&(buffer_size-1);
+		      outbuf[outlen++]=(unsigned char)c;
+		      buffer[bpos_l]=(unsigned char)c;
+		      bpos_l=(bpos_l+1)&(buffer_size-1);
+		      run--;
+		    }
+		  fcount+=chunk;
+		  l-=(unsigned int)chunk;
 		}
 	    }
 	  else
 	    {
 	      //no code
-	      if ((c=_getc(infile)) == EOF) break;
+	      if ((c=asd_reader_getc(&reader)) == EOF) break;
 	      
     	      //next file ?
-	      while (f_archive[f_num].filesize==filesize_count)
-		if ((f_num=next_file(f_num))==-1)
-		  break;
+	      while (f_archive[f_num].filesize==fcount)
+		{
+		  EXTRACT_FLUSH_OUT();
+		  crc32_val=curcrc;
+		  if ((f_num=next_file(f_num))==-1)
+		    break;
+		  curcrc=crc32_val;
+		  fcount=0;
+		}
 
 	      //no more files in the archive
 	      if (f_num==-1) break;
 
-	      if (testa!=1) putc(c,outfile);
-	      crc32_val=crc32(c,crc32_val);
-	      buffer[bpos++]=c;bpos = bpos % buffer_size;
-	      filesize_count++;
+	      if (outlen>=(unsigned int)sizeof(outbuf))
+		EXTRACT_FLUSH_OUT();
+	      outbuf[outlen++]=(unsigned char)c;
+	      buffer[bpos_l]=(unsigned char)c;
+	      bpos_l=(bpos_l+1)&(buffer_size-1);
+	      fcount++;
 	    }
 	  //no more files in the archive
 	  if (f_num==-1) break;
@@ -478,7 +525,13 @@ int extract(char *filename)
 
   //until no more files in archive
   if (f_num!=-1)
-    while((f_num=next_file(f_num))!=-1) { }
+    {
+      EXTRACT_FLUSH_OUT();
+      crc32_val=curcrc;
+      while((f_num=next_file(f_num))!=-1) { }
+    }
+
+#undef EXTRACT_FLUSH_OUT
 
   //Freeing memmory..
   free(f_archive);
@@ -797,6 +850,9 @@ int add(char *filenam, int argc, char *argv[])
   int ch;
   long lj;
   FILE *out_tempfile,*in_tempfile;
+  unsigned char copybuf[32768];
+  unsigned int bytes_read;
+  unsigned long crc_cur;
 
   //this 3 lines and filenam in function is only for stupid gcc ;(
   //and free filename at the end here too..
@@ -887,12 +943,13 @@ int add(char *filenam, int argc, char *argv[])
 
 
       //check crc here too
-      crc32_val=0xffffffff;
-      while ( (c=_getc(in_tempfile)) !=EOF  )
+      crc_cur=0xffffffff;
+      while ((bytes_read=(unsigned int)fread(copybuf,1,sizeof(copybuf),in_tempfile))>0)
 	{
-	  fputc(c,out_tempfile);  
-	  crc32_val=crc32(c,crc32_val);
+	  fwrite(copybuf,1,bytes_read,out_tempfile);
+	  crc_cur=crc32_update(crc_cur,copybuf,bytes_read);
 	}
+      crc32_val=crc_cur;
       f_archive[i].filecrc=crc32_val^0xffffffff;
        
       fclose(in_tempfile);
@@ -908,6 +965,7 @@ int add(char *filenam, int argc, char *argv[])
       tc(NORMAL);
       exit(-1);
     }
+  setvbuf(outfile,NULL,_IOFBF,65536);
 
 
 

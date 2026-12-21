@@ -15,6 +15,67 @@
 #include <string.h>
 #include <ctype.h>
 
+//inline helper macro for old compilers
+#if defined(_MSC_VER) || defined(__GNUC__) || defined(__BORLANDC__)
+#define ASD_INLINE __inline
+#else
+#define ASD_INLINE
+#endif
+
+//fast buffered reader/writer used by the hot compression/decompression loops
+typedef struct {
+  FILE *f;
+  unsigned char buf[65536];
+  unsigned int pos;
+  unsigned int len;
+} AsdReader;
+
+static ASD_INLINE void asd_reader_init(AsdReader *r, FILE *f)
+{
+  r->f = f;
+  r->pos = 0;
+  r->len = 0;
+}
+
+static ASD_INLINE int asd_reader_getc(AsdReader *r)
+{
+  if (r->pos >= r->len)
+    {
+      r->len = (unsigned int)fread(r->buf, 1, sizeof(r->buf), r->f);
+      r->pos = 0;
+      if (r->len == 0) return EOF;
+    }
+  return r->buf[r->pos++];
+}
+
+typedef struct {
+  FILE *f;
+  unsigned char buf[32768];
+  unsigned int len;
+} AsdWriter;
+
+static ASD_INLINE void asd_writer_init(AsdWriter *w, FILE *f)
+{
+  w->f = f;
+  w->len = 0;
+}
+
+static ASD_INLINE void asd_writer_flush(AsdWriter *w)
+{
+  if (w->len)
+    {
+      fwrite(w->buf, 1, w->len, w->f);
+      w->len = 0;
+    }
+}
+
+static ASD_INLINE void asd_writer_putc(AsdWriter *w, int c)
+{
+  if (w->len >= (unsigned int)sizeof(w->buf))
+    asd_writer_flush(w);
+  w->buf[w->len++] = (unsigned char)c;
+}
+
 
 //for stat in get_filesize and stat
 #include <sys/stat.h>
@@ -161,7 +222,10 @@ void help();
 
 
 //crc.c
+extern unsigned long crc32tab[256];
+#define CRC32_BYTE(ch, val) (crc32tab[((val) ^ (unsigned int)(unsigned char)(ch)) & 0xff] ^ ((val) >> 8))
 unsigned long crc32(unsigned int ch, unsigned long crc32val);
+unsigned long crc32_update(unsigned long crc32val, const unsigned char *s, unsigned int len);
 unsigned long crc32_c(const unsigned char *s, unsigned int len);
 
 //encode.c

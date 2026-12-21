@@ -10,8 +10,9 @@
 
 #define hash_size       4096
 
-static unsigned char window[window_size+minhit+256];
-static unsigned char buffer[buffer_size];
+//w_total to make code smaller ;)
+#define max_w_total (window_size+minhit+256)
+#define w_total  (window_size+minhit+asd_extra)
 int left_in_window;
 static unsigned int wpos,bpos;
 
@@ -32,8 +33,9 @@ struct
 //gives values from 0-4095
 #define HASH(char1,char2,char3) (((char1 ^(char2<<3)) ^ char3) & 0xFFF)
 
-//w_total to make code smaller ;)
-#define w_total  (window_size+minhit+asd_extra)
+//mirrored copies make circular reads contiguous
+static unsigned char window[2*max_w_total];
+static unsigned char buffer[2*buffer_size];
 
 //sort above hashes here (points to first hash_item)
 unsigned int hash_table[hash_size];
@@ -57,10 +59,10 @@ unsigned long count;
 
 //functions
 void hashinit(void);
-void findmatch_raw(void);
-void findmatch_hash(void);
-void add_to_buffer(void);
+static ASD_INLINE void findmatch_hash(void);
+static ASD_INLINE void add_to_buffer(void);
 void encode(unsigned int,unsigned char, FILE*,FILE*);
+
 
 
 
@@ -69,119 +71,130 @@ void encode(unsigned int,unsigned char, FILE*,FILE*);
 
 void hashinit(void)
 {
-  for (i=0; i<buffer_size; i++)
+  i=0;
+  while (i<(2*buffer_size))
     {
       buffer[i]='0';
+      i++;
+    }
+  i=0;
+  while (i<buffer_size)
+    {
       hash_item[i].next=EMPTY;
       hash_item[i].prev=EMPTY;
+      i++;
     }
-  for (i=0; i<hash_size; i++)
-    hash_table[i]=EMPTY;
-}
-
-
-void findmatch_raw(void)
-{
-
-  int n_hash;
-  unsigned char check;
-
-  //slow way..  
-  for (i=0; i<buffer_size; i++)
+  i=0;
+  while (i<hash_size)
     {
-      if ((window[wpos])==(buffer[(bpos+i) % (buffer_size)]))
-	{
-	  j=0;check=1;
-	  while (check==1)
-	    {
-	      j++;
-	      k=(wpos+j) % (w_total);
-	      l=(bpos+i+j) % (buffer_size);
-	      if (window[k]!=buffer[l]) check=0;
-	      if (j>=(w_total))check=0;
-	      //to make it compatible with old asd 0.1
-	      if ( (i+j) > 4095) check=0;
-	    }
-	  if (j>match_length)
-	    {
-	      match_length=j;
-	      match_position=4095-i;
-	    }
-	}
+      hash_table[i]=EMPTY;
+      i++;
     }
 }
 
 
-void findmatch_hash(void)
+static ASD_INLINE void findmatch_hash(void)
 {
   unsigned int n_hash,h_deep_count;
-  int temp_i;
+  unsigned int limit,cap,t,pos_i;
+  unsigned int wt;
+  const unsigned char *wp;
+  const unsigned char *bp;
   
+  wt=(unsigned int)w_total;
+
   //hash way  
   h_deep_count=0;
 
-  n_hash=hash_table[HASH(window[((wpos) % (w_total))],window[((wpos+1) %(w_total))],window[((wpos+2) % (w_total))])];
+  n_hash=hash_table[HASH(window[wpos],window[wpos+1],window[wpos+2])];
   
   if (n_hash==EMPTY)  return;
+
+  wp=&window[wpos];
   
-  if (n_hash!=EMPTY) 
+  while (n_hash!=EMPTY)
     {
-      while (n_hash!=EMPTY)
+      h_deep_count++;
+
+      /* matches of length <= minhit are never emitted, so a candidate has to
+	 agree with the first three bytes to be useful */
+      bp=&buffer[(n_hash+buffer_size-2u) & (buffer_size-1)];
+      if ((bp[0]==wp[0]) && (bp[1]==wp[1]) && (bp[2]==wp[2]))
 	{
-	  h_deep_count++;
-	  temp_i=0;
-	  while(window[( (wpos+temp_i) % (w_total) )] == buffer[( (buffer_size+n_hash-2+temp_i) % (buffer_size) )])
+	  /* maximum length this candidate could possibly produce */
+	  limit=(buffer_size+bpos-(n_hash-1u)) & (buffer_size-1);
+	  cap=limit+1;
+	  if (cap>wt) cap=wt;
+
+	  /* a candidate can only improve the match if it is longer than the best */
+	  if ((cap>2) && (cap>(unsigned int)match_length))
 	    {
-	      temp_i++;
-	      if (temp_i>=(w_total)) break;
-	      //to make it compatible with old asd 0.1
-	      if (( (unsigned int) temp_i-1)>=(buffer_size+bpos - (n_hash-1)) % (buffer_size)) break;
+	      /* first three bytes are already known to match */
+	      t=3;
+	      while ((t<=(unsigned int)match_length) && (wp[t]==bp[t]))
+		t++;
+
+	      if (t>(unsigned int)match_length)
+		{
+		  pos_i=t;
+		  while ((pos_i<cap) && (wp[pos_i]==bp[pos_i]))
+		    pos_i++;
+		  match_length=(int)pos_i;
+		  match_position=(int)((buffer_size+bpos-(n_hash-1u)) & (buffer_size-1));
+
+		  //if max match hit found return
+		  if (match_length>=(int)wt) return;
+		}
 	    }
-	  if (temp_i>match_length)
-	    {
-	      match_length=temp_i;
-	      match_position=(buffer_size+bpos - (n_hash-1)) % (buffer_size);
-	      
-	      //if max match hit found return
-	      if (match_length>=w_total) return;
-	    }
-	  //next
-	  n_hash=hash_item[n_hash].next;
-	  if (h_deep_count==HASH_DEEP) break;
 	}
+
+      //next
+      n_hash=hash_item[n_hash].next;
+      if (h_deep_count==HASH_DEEP) break;
     }
 }
 
 
 
 
-void add_to_buffer(void)
+static ASD_INLINE void add_to_buffer(void)
 {
   int hash_value;
+  unsigned int prev;
+  unsigned int head;
  
   //add char in window to buffer (wpos has last value)
-  buffer[bpos]=window[((wpos) % (w_total))];
+  {
+    unsigned char ch;
+    ch=window[wpos];
+    buffer[bpos]=ch;
+    buffer[bpos+buffer_size]=ch;
+  }
     
   //first we give it a hash value
-  hash_value=HASH(buffer[(buffer_size+bpos-2) % (buffer_size)],buffer[(buffer_size+bpos-1) % (buffer_size)],buffer[(bpos) % (buffer_size)]);
+  hash_value=HASH(buffer[(bpos+buffer_size-2) & (buffer_size-1)],
+		  buffer[(bpos+buffer_size-1) & (buffer_size-1)],
+		  buffer[bpos]);
   
   //first remove old hash_item[bpos]
-  if ((hash_item[bpos].prev>=HASH_PREV_OFFSET) &&  (hash_item[bpos].prev!=EMPTY))
-    hash_table[(hash_item[bpos].prev-HASH_PREV_OFFSET)]=EMPTY;
+  prev=hash_item[bpos].prev;
+  if ((prev>=HASH_PREV_OFFSET) && (prev!=EMPTY))
+    hash_table[(prev-HASH_PREV_OFFSET)]=EMPTY;
   else
     {
-      if (hash_item[bpos].prev!=EMPTY)
-	hash_item[(hash_item[bpos].prev)].next=EMPTY;
+      if (prev!=EMPTY)
+	hash_item[prev].next=EMPTY;
     }
   
   //now insert hash in table
-  if (hash_table[hash_value]!=EMPTY)
+  head=hash_table[hash_value];
+  if (head!=EMPTY)
     {
-      hash_item[(hash_table[hash_value])].prev=bpos;
-      hash_item[bpos].next=hash_table[hash_value];
+      hash_item[head].prev=bpos;
+      hash_item[bpos].next=head;
     }
   else
-    {  
+    {
       hash_item[bpos].next=EMPTY;
     }
   
@@ -189,7 +202,7 @@ void add_to_buffer(void)
   hash_item[bpos].prev=HASH_PREV_OFFSET+hash_value;
   
   //and last increase buffer value
-  bpos++;bpos%=buffer_size;
+  bpos=(bpos+1)&(buffer_size-1);
 }
 
 
@@ -202,6 +215,9 @@ void encode(unsigned int hash_level_deep, unsigned char asd_extra_value, FILE *i
   unsigned char mask;
   unsigned long fsize,fstatus;
   double d1,d2,d3;
+  AsdReader reader;
+  AsdWriter writer;
+  unsigned int wtotal;
  
   //set HASH_DEEP
   HASH_DEEP=hash_level_deep;
@@ -216,18 +232,23 @@ void encode(unsigned int hash_level_deep, unsigned char asd_extra_value, FILE *i
   printf("\n100%% left to compress.  ");
   count=0;
   asd_extra=asd_extra_value;
+  wtotal=(unsigned int)w_total;
+
+  asd_reader_init(&reader,infile);
+  asd_writer_init(&writer,outfile);
 
   //save asd_extra byte
-  putc(asd_extra,outfile);
+  asd_writer_putc(&writer,asd_extra);
  
   wpos=0;
   bpos=0;
   left_in_window=0;
 
   //read chars to window
-  for (i=0; ((i<(w_total)) && ((c=getc(infile))!=EOF));i++)
+  for (i=0; ((i<(int)wtotal) && ((c=asd_reader_getc(&reader))!=EOF));i++)
     {
-      window[(wpos+left_in_window) % (w_total)]=c;
+      window[left_in_window]=c;
+      window[left_in_window+wtotal]=c;
       left_in_window++;
     }
 
@@ -246,25 +267,26 @@ void encode(unsigned int hash_level_deep, unsigned char asd_extra_value, FILE *i
       findmatch_hash();
    
 
-
       //if (match_length>16) match_length=16;
-      if ((match_length<w_total) && (match_length>(window_size+minhit)))
+      if ((match_length<(int)wtotal) && (match_length>(window_size+minhit)))
 	match_length=17;
       if (match_length==18) match_length=17;
       //l is now used when writing the code
       l=match_length;
-      if (l==w_total)   l=window_size+minhit;
+      if (l==(int)wtotal)   l=window_size+minhit;
       
       
    
-   
+
+
+
       if (match_length>minhit)
 	{
 	  count=count+match_length;
 	
 	  //hit
 	  code[0]=code[0]+mask;
-   	  code[code_count++] = (unsigned char) (((l-minhit-1)*16)+( (match_position&0x0F00) >>8 ));
+	  code[code_count++] = (unsigned char) (((l-minhit-1)*16)+( (match_position&0x0F00) >>8 ));
 	  code[code_count++] = (unsigned char) (match_position & 0x00ff);
 	  
 
@@ -272,13 +294,16 @@ void encode(unsigned int hash_level_deep, unsigned char asd_extra_value, FILE *i
 	    {
 	      //add the last char in window to buffer then read new char to window
 	      add_to_buffer();
-	      if ((c=getc(infile))!=EOF)
+	      if ((c=asd_reader_getc(&reader))!=EOF)
 		{
-		  window[wpos]=c;wpos++;wpos%=(w_total);
+		  window[wpos]=c;window[wpos+wtotal]=c;wpos++;
+		  if (wpos>=wtotal) wpos-=wtotal;
 		}
 	      else
 		{
-		  wpos++;wpos%=(w_total);left_in_window--;
+		  wpos++;
+		  if (wpos>=wtotal) wpos-=wtotal;
+		  left_in_window--;
 		}
 	    }
 	}
@@ -291,21 +316,24 @@ void encode(unsigned int hash_level_deep, unsigned char asd_extra_value, FILE *i
 	  
 	  //add the last char in window to buffer then read new char to window
 	  add_to_buffer();
-	  if ((c=getc(infile))!=EOF)
+	  if ((c=asd_reader_getc(&reader))!=EOF)
 	    { 
-	      window[wpos]=c;wpos++;wpos%=(w_total);
+	      window[wpos]=c;window[wpos+wtotal]=c;wpos++;
+	      if (wpos>=wtotal) wpos-=wtotal;
 	    }
 	  else
 	    {
-	      wpos++;wpos%=(w_total);left_in_window--;
+	      wpos++;
+	      if (wpos>=wtotal) wpos-=wtotal;
+	      left_in_window--;
 	    }
 	}
       mask=mask>>1;
 
       if (mask==0)
 	{
-	  for (i = 0; i < code_count; i++)
-	    putc(code[i], outfile);
+	  for (i = 0; i < (int)code_count; i++)
+	    asd_writer_putc(&writer,code[i]);
 	  code[0]=0; code_count = 1; mask = 128;
 	}
 
@@ -326,8 +354,9 @@ void encode(unsigned int hash_level_deep, unsigned char asd_extra_value, FILE *i
   //send last stuff in code[]
   if (code_count > 1) 
     {
-      for (i = 0; i < code_count; i++) putc(code[i], outfile);
+      for (i = 0; i < (int)code_count; i++) asd_writer_putc(&writer,code[i]);
     }
+  asd_writer_flush(&writer);
   _gotoxy(0,_wherey());
   fflush(infile);
   fflush(outfile);
@@ -347,4 +376,3 @@ void encode(unsigned int hash_level_deep, unsigned char asd_extra_value, FILE *i
   printf(" => Saved %.2f%%      ",d3);
   printf("\r\n");
 }
-
