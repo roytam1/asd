@@ -320,11 +320,11 @@ int read_f_archive(void)
 {
   int i,j,c;
   
-  if ((unsigned)(num_files =  InputBits(bit_infile,8))==B_EOF) exit(-1);
-  if ((unsigned)(num_files += InputBits(bit_infile,8)*0x100)==B_EOF) exit(-1);
+  if ((unsigned)(num_files =  asd_get_bits(bit_infile,8))==B_EOF) exit(-1);
+  if ((unsigned)(num_files += asd_get_bits(bit_infile,8)*0x100)==B_EOF) exit(-1);
   if (asd_version[2]=='2')
     {
-      if ((unsigned)(num_files += InputBits(bit_infile,8)*0x10000)==B_EOF) exit(-1);     
+      if ((unsigned)(num_files += asd_get_bits(bit_infile,8)*0x10000)==B_EOF) exit(-1);     
     }
   
 
@@ -333,13 +333,13 @@ int read_f_archive(void)
 
   for (i=0; i<num_files; i++)
     {
-      c = InputBits(bit_infile,8);
+      c = asd_get_bits(bit_infile,8);
       /* allocating memmory for name +1 for null too */
       f_archive[i].filename = (char*) malloc (sizeof(char)*(c+1));
 
       for (j=0; j<c; j++)
 	{
-	  f_archive[i].filename[j] = (char) InputBits(bit_infile,8);
+	  f_archive[i].filename[j] = (char) asd_get_bits(bit_infile,8);
 #ifdef __UNIX__
 	  if (f_archive[i].filename[j]=='\\')
 	    {
@@ -350,23 +350,23 @@ int read_f_archive(void)
       /* add important null char */
       f_archive[i].filename[j]='\0';
 
-      f_archive[i].filesize=InputBits(bit_infile,8);
-      f_archive[i].filesize+=InputBits(bit_infile,8)*0x100;
-      f_archive[i].filesize+=InputBits(bit_infile,8)*0x10000;
-      f_archive[i].filesize+=InputBits(bit_infile,8)*0x1000000;
+      f_archive[i].filesize=asd_get_bits(bit_infile,8);
+      f_archive[i].filesize+=asd_get_bits(bit_infile,8)*0x100;
+      f_archive[i].filesize+=asd_get_bits(bit_infile,8)*0x10000;
+      f_archive[i].filesize+=asd_get_bits(bit_infile,8)*0x1000000;
 
-      f_archive[i].filecrc=InputBits(bit_infile,8);
-      f_archive[i].filecrc+=InputBits(bit_infile,8)*0x100;
-      f_archive[i].filecrc+=InputBits(bit_infile,8)*0x10000;
-      f_archive[i].filecrc+=InputBits(bit_infile,8)*0x1000000;;
+      f_archive[i].filecrc=asd_get_bits(bit_infile,8);
+      f_archive[i].filecrc+=asd_get_bits(bit_infile,8)*0x100;
+      f_archive[i].filecrc+=asd_get_bits(bit_infile,8)*0x10000;
+      f_archive[i].filecrc+=asd_get_bits(bit_infile,8)*0x1000000;;
 
-      f_archive[i].filetime=InputBits(bit_infile,8);
-      f_archive[i].filetime+=InputBits(bit_infile,8)*0x100;
-      f_archive[i].filetime+=InputBits(bit_infile,8)*0x10000;
-      f_archive[i].filetime+=InputBits(bit_infile,8)*0x1000000;
+      f_archive[i].filetime=asd_get_bits(bit_infile,8);
+      f_archive[i].filetime+=asd_get_bits(bit_infile,8)*0x100;
+      f_archive[i].filetime+=asd_get_bits(bit_infile,8)*0x10000;
+      f_archive[i].filetime+=asd_get_bits(bit_infile,8)*0x1000000;
 
-      f_archive[i].fileattribute=InputBits(bit_infile,8);
-      f_archive[i].fileattribute+=InputBits(bit_infile,8)*0x100;
+      f_archive[i].fileattribute=asd_get_bits(bit_infile,8);
+      f_archive[i].fileattribute+=asd_get_bits(bit_infile,8)*0x100;
 
       if (n_attrib==1)
 	f_archive[i].fileattribute=0;
@@ -623,12 +623,12 @@ int extract(char *filename)
     }
   
   /* ASD0X(asc26) */
-  InputBits(bit_infile,8);
-  InputBits(bit_infile,8);
-  InputBits(bit_infile,8);
-  InputBits(bit_infile,8);
-  InputBits(bit_infile,8);
-  InputBits(bit_infile,8);
+  asd_get_bits(bit_infile,8);
+  asd_get_bits(bit_infile,8);
+  asd_get_bits(bit_infile,8);
+  asd_get_bits(bit_infile,8);
+  asd_get_bits(bit_infile,8);
+  asd_get_bits(bit_infile,8);
 
   tc(YELLOW);printf("- ");tc(NORMAL);
   if (testa==1)
@@ -651,7 +651,7 @@ int extract(char *filename)
       
       /* malloc mem */
       buffer = (char*) malloc (sizeof(char) * (buffer_size+256+3+15) );
-      asd_extra = InputBits(bit_infile,8);
+      asd_extra = asd_get_bits(bit_infile,8);
      
       for (i=0; i<buffer_size; i++)
 	{
@@ -662,15 +662,15 @@ int extract(char *filename)
 	{
 	  /* no more files in the archive */
 	  if (f_num==-1) break;
-	  if ((d = InputBits(bit_infile,8)) == B_EOF) break;
+	  if ((d = asd_get_bits(bit_infile,8)) == B_EOF) break;
 	  for (k=128; k>=1; k-=(k/2))
 	    {
 	      if (d>=k)
 		{
 		  d-=k;
 		  /* code */
-		  if ((i = InputBits(bit_infile,8)) == B_EOF) break;
-		  if ((j = InputBits(bit_infile,8)) == B_EOF) break;
+		  if ((i = asd_get_bits(bit_infile,8)) == B_EOF) break;
+		  if ((j = asd_get_bits(bit_infile,8)) == B_EOF) break;
 		  hit=(i>>4)+minhit;
 		  if (hit==(15+minhit)) hit=hit+asd_extra;
 		  pos=((i & 0x0f)*256) + j;
@@ -684,17 +684,17 @@ int extract(char *filename)
 		      /* no more files in the archive */
 		      if (f_num==-1) break;
 
-		      c=buffer[(bpos+buffer_size-pos-1) % buffer_size];
+		      c=buffer[(bpos+buffer_size-pos-1) & (buffer_size-1)];
 		      if (testa!=1) putc(c,outfile);
-		      crc32_val=crc32(c,crc32_val);
-		      buffer[bpos++]=c;bpos = bpos % buffer_size;
+		      crc32_val=CRC32_BYTE(crc32_val,c);
+		      buffer[bpos++]=c;bpos = bpos & (buffer_size-1);
 		      filesize_count++;
 		    }
 		}
 	      else
 		{
 		  /* no code */
-		  if ((c = InputBits(bit_infile,8)) == B_EOF) break;
+		  if ((c = asd_get_bits(bit_infile,8)) == B_EOF) break;
 		  
 		  /* next file ? */
 		  while (f_archive[f_num].filesize==filesize_count)
@@ -705,8 +705,8 @@ int extract(char *filename)
 		  if (f_num==-1) break;
 
 		  if (testa!=1) putc(c,outfile);
-		  crc32_val=crc32(c,crc32_val);
-		  buffer[bpos++]=c;bpos = bpos % buffer_size;
+		  crc32_val=CRC32_BYTE(crc32_val,c);
+		  buffer[bpos++]=c;bpos = bpos & (buffer_size-1);
 		  filesize_count++;
 		}
 	      /* break when 1 */
@@ -731,12 +731,12 @@ int extract(char *filename)
       /* for 0.2 is minhit 2 not 3 ! */
       minhit=2;
       /* read header.. */
-      window_bits = InputBits(bit_infile,4);
-      buffer_bits = InputBits(bit_infile,5);
-      offset_huff_rescale_factor = InputBits(bit_infile,7);
-      offset_huff_rehuff_factor = InputBits(bit_infile,7);
-      literal_huff_rescale_factor = InputBits(bit_infile,7);
-      literal_huff_rehuff_factor = InputBits(bit_infile,7);
+      window_bits = asd_get_bits(bit_infile,4);
+      buffer_bits = asd_get_bits(bit_infile,5);
+      offset_huff_rescale_factor = asd_get_bits(bit_infile,7);
+      offset_huff_rehuff_factor = asd_get_bits(bit_infile,7);
+      literal_huff_rescale_factor = asd_get_bits(bit_infile,7);
+      literal_huff_rehuff_factor = asd_get_bits(bit_infile,7);
       
       buffer_size = (1 << buffer_bits);
 
@@ -818,7 +818,7 @@ int extract(char *filename)
 	      if (d>263)
 		{
 		  d=d-264;
-		  if ((i=InputBits(bit_infile,((d>>2)+1) ))==B_EOF) break;
+		  if ((i=asd_get_bits(bit_infile,((d>>2)+1) ))==B_EOF) break;
 		  i=i + ( 1 << ( ( (d>>2)+1 ) +2) ) + ( (d&3) << ((d>>2)+1) ); 
 		}
 	      else
@@ -829,11 +829,11 @@ int extract(char *filename)
 	      
 	      if (ct_code<4)
 		{
-		  if ((pos=InputBits(bit_infile, 2 ))==B_EOF) break;
+		  if ((pos=asd_get_bits(bit_infile, 2 ))==B_EOF) break;
 		}
 	      else
 		{
-		  if ((mb_val=InputBits(bit_infile, ((ct_code-2)/2) ))==B_EOF) break;
+		  if ((mb_val=asd_get_bits(bit_infile, ((ct_code-2)/2) ))==B_EOF) break;
 		  pos=(1<<(ct_code/2)) + ((ct_code%2)*(1<<((ct_code-2)/2) )) +mb_val;
 		}
 	      hit=i+minhit+1;
@@ -847,10 +847,10 @@ int extract(char *filename)
 		  /* no more files in the archive */
 		  if (f_num==-1) break;
 
-		  c=buffer[(bpos+buffer_size-pos-3) % buffer_size];
+		  c=buffer[(bpos+buffer_size-pos-3) & (buffer_size-1)];
 		  if (testa!=1) putc(c,outfile);
-		  crc32_val=crc32(c,crc32_val);
-		  buffer[bpos++]=c;bpos = bpos % buffer_size;
+		  crc32_val=CRC32_BYTE(crc32_val,c);
+		  buffer[bpos++]=c;bpos = bpos & (buffer_size-1);
 		  filesize_count++;
 		}
 	    }
@@ -865,8 +865,8 @@ int extract(char *filename)
 	      if (f_num==-1) break;
 
 	      if (testa!=1) putc(d,outfile);
-	      crc32_val=crc32(d,crc32_val);
-	      buffer[bpos++]=d;bpos = bpos % buffer_size;
+	      crc32_val=CRC32_BYTE(crc32_val,d);
+	      buffer[bpos++]=d;bpos = bpos & (buffer_size-1);
 	      filesize_count++;
 	    }
 	  /* until no more files in archive */
@@ -1244,7 +1244,7 @@ int find(int num_args,char *args[])
 
 int add(char *filenam, int argc, char *argv[])
 {
-  int c,i,j,k,l;
+  int i,j;
   int ch;
   long lj;
   FILE *out_tempfile;
@@ -1327,37 +1327,40 @@ int add(char *filenam, int argc, char *argv[])
   out_tempfile=tmpfile();
 
   /* copy all to one temp file and add crc value */
-  for (i=0; i<num_files; i++)
-    {
-      printf("%s",f_archive[i].filename);
-      if (f_archive[i].filename_length>40) printf("\n");
-      _gotoxy(42,_wherey());
-      tc(GREEN);printf(" [");tc(NORMAL);printf("%d",i+1);
-      tc(GREEN);printf(" / ");tc(NORMAL);printf("%d",num_files);
-      tc(GREEN);printf("]\n");tc(NORMAL);
+  {
+    unsigned char *copybuf = (unsigned char*) malloc (65536);
+    for (i=0; i<num_files; i++)
+      {
+        unsigned int nread;
+        printf("%s",f_archive[i].filename);
+        if (f_archive[i].filename_length>40) printf("\n");
+        _gotoxy(42,_wherey());
+        tc(GREEN);printf(" [");tc(NORMAL);printf("%d",i+1);
+        tc(GREEN);printf(" / ");tc(NORMAL);printf("%d",num_files);
+        tc(GREEN);printf("]\n");tc(NORMAL);
 
-      if ((in_tempfile=fopen(f_archive[i].filename,"rb"))==NULL)
-	{
-	  tc(RED);
-	  printf("\nError: could not open tempfile to add.\n");
-	  tc(NORMAL);
-	  exit(-1);
-	}
+        if ((in_tempfile=fopen(f_archive[i].filename,"rb"))==NULL)
+          {
+            tc(RED);
+            printf("\nError: could not open tempfile to add.\n");
+            tc(NORMAL);
+            exit(-1);
+          }
 
-      crc32_val=0xffffffff;
-      while ( (c=_getc(in_tempfile)) !=EOF  )
-	{
-	  fputc(c,out_tempfile);  
-	  /* OutputBits(out_tempfile,c,8); */
-	  crc32_val=crc32(c,crc32_val);
-	}
+        crc32_val=0xffffffff;
+        while ( (nread=(unsigned int)fread(copybuf,1,65536,in_tempfile)) > 0 )
+          {
+            fwrite(copybuf,1,nread,out_tempfile);
+            crc32_val=crc32_buf(crc32_val,copybuf,nread);
+          }
 
-
-      //f_archive[i].filecrc=(long) malloc (sizeof(long));
-      f_archive[i].filecrc=crc32_val^0xffffffff;
-       
-      fclose(in_tempfile);
-    }
+        //f_archive[i].filecrc=(long) malloc (sizeof(long));
+        f_archive[i].filecrc=crc32_val^0xffffffff;
+         
+        fclose(in_tempfile);
+      }
+    free(copybuf);
+  }
 
   /* writing file (should be checked before so this should work) */
   if ((bit_outfile=OpenOutputBitFile(filename))==NULL)

@@ -3,7 +3,7 @@
 #include "asd.h"
 
 //The famous CRC32 table
-static unsigned long crc32tab[] = {
+unsigned long crc32tab[] = {
  0x00000000, 0x77073096, 0xee0e612c, 0x990951ba, 0x076dc419, 0x706af48f,
  0xe963a535, 0x9e6495a3, 0x0edb8832, 0x79dcb8a4, 0xe0d5e91e, 0x97d2d988,
  0x09b64c2b, 0x7eb17cbd, 0xe7b82d07, 0x90bf1d91, 0x1db71064, 0x6ab020f2,
@@ -54,6 +54,62 @@ static unsigned long crc32tab[] = {
 unsigned long crc32(unsigned int ch, unsigned long crc32val)
 {
   return(crc32tab[(crc32val ^ ch) & 0xff] ^ (crc32val >> 8));
+}
+
+
+//slicing-by-4 tables, derived from crc32tab on first use
+static unsigned long crc32tab1[256];
+static unsigned long crc32tab2[256];
+static unsigned long crc32tab3[256];
+static int crc32_slice_ready=0;
+
+static void crc32_init_slice(void)
+{
+  int i;
+  for (i=0; i<256; i++)
+    {
+      unsigned long e=crc32tab[i];
+      crc32tab1[i]=(e >> 8) ^ crc32tab[e & 0xff];
+    }
+  for (i=0; i<256; i++)
+    {
+      unsigned long e=crc32tab1[i];
+      crc32tab2[i]=(e >> 8) ^ crc32tab[e & 0xff];
+    }
+  for (i=0; i<256; i++)
+    {
+      unsigned long e=crc32tab2[i];
+      crc32tab3[i]=(e >> 8) ^ crc32tab[e & 0xff];
+    }
+  crc32_slice_ready=1;
+}
+
+//update a running crc over a memory buffer (same result as calling crc32
+//once per byte, but processes four bytes per step)
+unsigned long crc32_buf(unsigned long crc32val, const unsigned char *s, unsigned int len)
+{
+  if (!crc32_slice_ready) crc32_init_slice();
+  while (len >= 4)
+    {
+      unsigned long w=((unsigned long)s[0]) |
+                     (((unsigned long)s[1]) << 8) |
+                     (((unsigned long)s[2]) << 16) |
+                     (((unsigned long)s[3]) << 24);
+      unsigned long c=crc32val ^ w;
+      crc32val=crc32tab3[c & 0xff] ^
+               crc32tab2[(c >> 8) & 0xff] ^
+               crc32tab1[(c >> 16) & 0xff] ^
+               crc32tab[(c >> 24) & 0xff];
+      s+=4;
+      len-=4;
+    }
+  while (len > 0)
+    {
+      crc32val=crc32tab[(crc32val ^ *s) & 0xff] ^ (crc32val >> 8);
+      s++;
+      len--;
+    }
+  return crc32val;
 }
 
 

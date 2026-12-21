@@ -1,15 +1,34 @@
 #include "asd.h"
 
+static void bitfile_flush_output(BITFILE *bitfile)
+{
+  if ( bitfile->buf_pos > 0 )
+    {
+      fwrite( bitfile->iobuf, 1, bitfile->buf_pos, bitfile->file );
+      bitfile->buf_pos = 0;
+    }
+}
+
+
+
 void FseekInputBitFile(BITFILE *bitfile, long position)
 {
-  fseek( bitfile->file,position,SEEK_SET);
+  fseek( bitfile->file, position, SEEK_SET );
+  bitfile->buf_pos = 0;
+  bitfile->buf_len = 0;
+  bitfile->bit_buf = 0;
+  bitfile->bit_count = 0;
+  bitfile->eof_flag = 0;
   bitfile->rack = 0;
   bitfile->mask = 0x80;
 }
 
-void FseekOututBitFile(BITFILE *bitfile, long position)
+void FseekOutPutBitFile(BITFILE *bitfile, long position)
 {
-  fseek( bitfile->file,position,SEEK_SET);
+  bitfile_flush_output( bitfile );
+  fseek( bitfile->file, position, SEEK_SET );
+  bitfile->bit_buf = 0;
+  bitfile->bit_count = 0;
   bitfile->rack = 0;
   bitfile->mask = 0x80;
 }
@@ -22,6 +41,7 @@ unsigned long GetInputBitFilePos( BITFILE *bitfile)
 
 unsigned long GetOutputBitFilePos( BITFILE *bitfile)
 {
+  bitfile_flush_output( bitfile );
   fflush(bitfile->file);
   return (filelength(fileno(bitfile->file)));
 }
@@ -35,7 +55,19 @@ BITFILE *OpenOutputBitFile(char *name)
     {
       return( bitfile );
     }
+  bitfile->iobuf = (unsigned char *) malloc( BITFILE_BUFSIZE );
+  if ( bitfile->iobuf == NULL )
+    {
+      free( bitfile );
+      return( NULL );
+    }
   bitfile->file = fopen( name, "wb" );
+  if ( bitfile->file == NULL )
+    {
+      free( bitfile->iobuf );
+      free( bitfile );
+      return( NULL );
+    }
   bitfile->rack = 0;
   bitfile->mask = 0x80;
   return( bitfile );
@@ -50,7 +82,19 @@ BITFILE *OpenInputBitFile(char *name)
     {
       return( bitfile );
     }
+  bitfile->iobuf = (unsigned char *) malloc( BITFILE_BUFSIZE );
+  if ( bitfile->iobuf == NULL )
+    {
+      free( bitfile );
+      return( NULL );
+    }
   bitfile->file = fopen( name, "rb" );
+  if ( bitfile->file == NULL )
+    {
+      free( bitfile->iobuf );
+      free( bitfile );
+      return( NULL );
+    }
   bitfile->rack = 0;
   bitfile->mask = 0x80;
   return( bitfile );
@@ -58,115 +102,53 @@ BITFILE *OpenInputBitFile(char *name)
 
 void CloseOutputBitFile(BITFILE *bitfile)
 {
-  if ( bitfile->mask != 0x80 )
+  if ( bitfile->bit_count > 0 )
     {
-      if ( putc( bitfile->rack, bitfile->file ) != bitfile->rack )
-	{
-	  printf("ASD Fatal error closebitfile !\n");
-      }
+      int byte = (int)((bitfile->bit_buf << (8 - bitfile->bit_count)) & 0xFF);
+      asd_bitfile_putbyte( bitfile, byte );
     }
+  bitfile_flush_output( bitfile );
   fclose( bitfile->file );
-  free_mem( (char *) bitfile );
+  free( bitfile->iobuf );
+  free( bitfile );
 }
 
 void CloseInputBitFile(BITFILE *bitfile)
 {
   fclose( bitfile->file );
-  free_mem( (char *) bitfile );
+  free( bitfile->iobuf );
+  free( bitfile );
 }
 
 void OutputBit(BITFILE *bitfile,int bit)
 {
-  if ( bit )
-    {
-      bitfile->rack |= bitfile->mask;
-    }
-  bitfile->mask >>= 1;
-  if ( bitfile->mask == 0 ) 
-    {
-      if ( putc( bitfile->rack, bitfile->file ) != bitfile->rack )
-	{
-	  printf("ASD Fatal error in outputbit!\n");
-	}
-      bitfile->rack = 0;
-      bitfile->mask = 0x80;
-    }
+  asd_put_bits( bitfile, bit ? 1UL : 0UL, 1 );
 }
 
 void OutputBits(BITFILE *bitfile,unsigned long code,int count)
 {
-  unsigned long mask;
-  mask = 1L << ( count - 1 );
-  while ( mask != 0) 
-    {
-      if ( mask & code )
-	{
-	  bitfile->rack |= bitfile->mask;
-	}
-      bitfile->mask >>= 1;
-      if ( bitfile->mask == 0 ) 
-	{
-	  if ( putc( bitfile->rack, bitfile->file ) != bitfile->rack )
-	    {
-	      printf("fatal error outputbit!\n");
-	    }
-	  bitfile->rack = 0;
-	  bitfile->mask = 0x80;
-        }
-      mask >>= 1;
-    }
+  asd_put_bits( bitfile, code, count );
 }
 
 int InputBit(BITFILE *bitfile)
 {
-  int value;
-  
-  if ( bitfile->mask == 0x80 ) 
+  if ( bitfile->bit_count == 0 )
     {
-      bitfile->rack = getc( bitfile->file );
-      if ( bitfile->rack == EOF )
-	{
-	  return(B_EOF);
-	}
+      int c = asd_bitfile_getbyte( bitfile );
+      if ( c < 0 )
+        {
+          return( (int)B_EOF );
+        }
+      bitfile->bit_buf = (unsigned long)(unsigned char)c;
+      bitfile->bit_count = 8;
     }
-  value = bitfile->rack & bitfile->mask;
-  bitfile->mask >>= 1;
-  if ( bitfile->mask == 0 )
-    {
-      bitfile->mask = 0x80;
-    }
-  return( value ? 1 : 0 );
+  bitfile->bit_count--;
+  return( (int)((bitfile->bit_buf >> bitfile->bit_count) & 1UL) );
 }
 
 unsigned long InputBits(BITFILE *bitfile,int bit_count)
 {
-  unsigned long mask;
-  unsigned long return_value;
-  
-  mask = 1L << ( bit_count - 1 );
-  return_value = 0;
-  while ( mask != 0) 
-    {
-      if ( bitfile->mask == 0x80 ) 
-	{
-	  bitfile->rack = getc( bitfile->file );
-	  if ( bitfile->rack == EOF )
-	    {
-	      return(B_EOF);
-	    }
-	}
-      if ( bitfile->rack & bitfile->mask )
-	{
-	  return_value |= mask;
-	}
-      mask >>= 1;
-      bitfile->mask >>= 1;
-      if ( bitfile->mask == 0 )
-	{
-	  bitfile->mask = 0x80;
-	}
-    }
-  return( return_value );
+  return( asd_get_bits( bitfile, bit_count ) );
 }
 
 void FilePrintBinary(FILE *file,unsigned int code,int bits)

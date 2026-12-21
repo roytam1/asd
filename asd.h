@@ -194,7 +194,10 @@ int offset_get_offset(BITFILE*);
 
 
 //crc.c
+extern unsigned long crc32tab[256];
+#define CRC32_BYTE(crc, ch) (crc32tab[((crc) ^ (unsigned int)(unsigned char)(ch)) & 0xff] ^ ((crc) >> 8))
 unsigned long crc32(unsigned int ch, unsigned long crc32val);
+unsigned long crc32_buf(unsigned long crc32val, const unsigned char *s, unsigned int len);
 unsigned long crc32_c(const unsigned char *s, unsigned int len);
 
 //encode.c
