@@ -1190,8 +1190,8 @@ int main(int argc, char *argv[])
   //default hash_deep
   c_hash_deep=300;
 
-  //asd_extra default 20
-  asd_extra=20;
+  //asd_extra default 14 (maximum match length 32)
+  asd_extra=14;
   
   printf("\r\n");
   tc(NORMAL);

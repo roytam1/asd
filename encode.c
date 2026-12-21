@@ -31,7 +31,7 @@ struct
 
 
 //gives values from 0-4095
-#define HASH(char1,char2,char3) (((char1 ^(char2<<3)) ^ char3) & 0xFFF)
+#define HASH(char1,char2,char3) ((((char1)*251+(char2))*251+(char3)) & 0xFFF)
 
 //mirrored copies make circular reads contiguous
 static unsigned char window[2*max_w_total];
@@ -179,11 +179,21 @@ static ASD_INLINE void add_to_buffer(void)
   //first remove old hash_item[bpos]
   prev=hash_item[bpos].prev;
   if ((prev>=HASH_PREV_OFFSET) && (prev!=EMPTY))
-    hash_table[(prev-HASH_PREV_OFFSET)]=EMPTY;
+    {
+      unsigned int nxt;
+      nxt=hash_item[bpos].next;
+      hash_table[(prev-HASH_PREV_OFFSET)]=nxt;
+      if (nxt!=EMPTY) hash_item[nxt].prev=prev;
+    }
   else
     {
       if (prev!=EMPTY)
-	hash_item[prev].next=EMPTY;
+	{
+	  unsigned int nxt;
+	  nxt=hash_item[bpos].next;
+	  hash_item[prev].next=nxt;
+	  if (nxt!=EMPTY) hash_item[nxt].prev=prev;
+	}
     }
   
   //now insert hash in table
@@ -218,6 +228,9 @@ void encode(unsigned int hash_level_deep, unsigned char asd_extra_value, FILE *i
   AsdReader reader;
   AsdWriter writer;
   unsigned int wtotal;
+  int have_pending,pending_len,pending_pos,is_pending;
+  int cur_len,cur_pos,next_len,next_pos;
+  unsigned char lit;
  
   //set HASH_DEEP
   HASH_DEEP=hash_level_deep;
@@ -255,56 +268,106 @@ void encode(unsigned int hash_level_deep, unsigned char asd_extra_value, FILE *i
   code[0]=0;
   code_count=1;
   mask=128;
+  have_pending=0;
 
+#define CONSUME_BYTE() \
+  do { \
+    add_to_buffer(); \
+    if ((c=asd_reader_getc(&reader))!=EOF) \
+      { \
+	window[wpos]=c;window[wpos+wtotal]=c;wpos++; \
+	if (wpos>=wtotal) wpos-=wtotal; \
+      } \
+    else \
+      { \
+	wpos++; \
+	if (wpos>=wtotal) wpos-=wtotal; \
+	left_in_window--; \
+      } \
+  } while (0)
+
+#define EMIT_MATCH(mlen,mpos) \
+  do { \
+    l=(mlen); \
+    if (l==(int)wtotal) l=window_size+minhit; \
+    code[0]=code[0]+mask; \
+    code[code_count++] = (unsigned char) (((l-minhit-1)*16)+(((mpos)&0x0F00)>>8)); \
+    code[code_count++] = (unsigned char) ((mpos) & 0x00ff); \
+  } while (0)
 
   //loop until we break ;)
   while (1)
     {
-      match_length=0;
-      match_position=0;
-
-      //findmatch_raw();
-      findmatch_hash();
-   
+      if (have_pending)
+	{
+	  match_length=pending_len;
+	  match_position=pending_pos;
+	  have_pending=0;
+	  is_pending=1;
+	}
+      else
+	{
+	  match_length=0;
+	  match_position=0;
+	  //findmatch_raw();
+	  findmatch_hash();
+	  is_pending=0;
+	}
 
       //if (match_length>16) match_length=16;
       if ((match_length<(int)wtotal) && (match_length>(window_size+minhit)))
 	match_length=17;
       if (match_length==18) match_length=17;
-      //l is now used when writing the code
-      l=match_length;
-      if (l==(int)wtotal)   l=window_size+minhit;
-      
-      
-   
-
-
 
       if (match_length>minhit)
 	{
-	  count=count+match_length;
-	
-	  //hit
-	  code[0]=code[0]+mask;
-	  code[code_count++] = (unsigned char) (((l-minhit-1)*16)+( (match_position&0x0F00) >>8 ));
-	  code[code_count++] = (unsigned char) (match_position & 0x00ff);
-	  
+	  cur_len=match_length;
+	  cur_pos=match_position;
 
-	  for (i=0;i<match_length;i++)
+	  if ((!is_pending) && (cur_len<(int)wtotal) && (left_in_window>1))
 	    {
-	      //add the last char in window to buffer then read new char to window
-	      add_to_buffer();
-	      if ((c=asd_reader_getc(&reader))!=EOF)
+	      lit=(unsigned char)window[wpos];
+	      CONSUME_BYTE();
+
+	      if (left_in_window>=1)
 		{
-		  window[wpos]=c;window[wpos+wtotal]=c;wpos++;
-		  if (wpos>=wtotal) wpos-=wtotal;
+		  match_length=0;
+		  match_position=0;
+		  findmatch_hash();
+		  if ((match_length<(int)wtotal) && (match_length>(window_size+minhit)))
+		    match_length=17;
+		  if (match_length==18) match_length=17;
+		  next_len=match_length;
+		  next_pos=match_position;
 		}
 	      else
 		{
-		  wpos++;
-		  if (wpos>=wtotal) wpos-=wtotal;
-		  left_in_window--;
+		  next_len=0;
+		  next_pos=0;
 		}
+
+	      if (next_len>cur_len)
+		{
+		  //emit literal, keep the better match for the next round
+		  count++;
+		  code[code_count++]=lit;
+		  pending_len=next_len;
+		  pending_pos=next_pos;
+		  have_pending=1;
+		}
+	      else
+		{
+		  //take the current match, first byte was already consumed
+		  count=count+cur_len;
+		  EMIT_MATCH(cur_len,cur_pos);
+		  for (i=1;i<cur_len;i++) CONSUME_BYTE();
+		}
+	    }
+	  else
+	    {
+	      count=count+cur_len;
+	      EMIT_MATCH(cur_len,cur_pos);
+	      for (i=0;i<cur_len;i++) CONSUME_BYTE();
 	    }
 	}
       else
@@ -313,20 +376,9 @@ void encode(unsigned int hash_level_deep, unsigned char asd_extra_value, FILE *i
 
 	  //no hit
 	  code[code_count++]=window[wpos];
-	  
+
 	  //add the last char in window to buffer then read new char to window
-	  add_to_buffer();
-	  if ((c=asd_reader_getc(&reader))!=EOF)
-	    { 
-	      window[wpos]=c;window[wpos+wtotal]=c;wpos++;
-	      if (wpos>=wtotal) wpos-=wtotal;
-	    }
-	  else
-	    {
-	      wpos++;
-	      if (wpos>=wtotal) wpos-=wtotal;
-	      left_in_window--;
-	    }
+	  CONSUME_BYTE();
 	}
       mask=mask>>1;
 
@@ -350,6 +402,9 @@ void encode(unsigned int hash_level_deep, unsigned char asd_extra_value, FILE *i
 	}
       if (left_in_window<1) break;
     }
+
+#undef CONSUME_BYTE
+#undef EMIT_MATCH
 
   //send last stuff in code[]
   if (code_count > 1) 
