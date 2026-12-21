@@ -90,7 +90,8 @@ char asd_version[4] = "0.0\0";
 
 /* below will be default values for this */
 unsigned long add_buffer_bits=20;
-unsigned long add_window_bits=10;
+/* max match length is (1 << add_window_bits) + minhit; header stores 4 bits */
+unsigned long add_window_bits=15;
 
 unsigned int rescale_factor=18;
 unsigned int rehuff_factor=4;
@@ -1646,7 +1647,7 @@ int main(int argc, char *argv[])
 	  printf("\r\n                    ---Press any key to continue---\r\n");always=_getch();
 	  tc(GREEN);printf("\r\n                    ---------- ASD Help ----------\r\n");tc(NORMAL);
 	  printf("ASD archiver is a FREEWARE archiver from Sweden by Tobias Svensson\r\n");
-	  printf("This program Uses a variable 64k-8192k buffer and a window of 1k\n");
+	  printf("This program Uses a variable 64k-8192k buffer and a match window of 32k\n");
 	  printf("You can change the buffer size with the \"-mda\" to \"-mdh\" switch, the last one\r\n");
 	  printf("should normally result in best compression. (Default is the -mde option)\r\n");
 	  printf("BUT NOTE that the -mdg and -mdh options will require much memory and might not\r\n");
